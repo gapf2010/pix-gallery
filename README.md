@@ -345,8 +345,9 @@ Keep a dot at the start of `THUMB_DIR` and `DATA_DIR`, so they don't show up as 
 
 **Thumbnails**
 
-- Shows how many thumbnails exist, are missing, or are obsolete.
+- Shows how many thumbnails exist, are missing, or are obsolete. Obsolete thumbnails belong to images that were deleted, renamed, moved or edited; an edited image gets a new thumbnail and leaves the old one behind.
 - *Create missing*, *Recreate all* and *Delete all* run in short batches with a progress bar, so large collections don't hit the server's time limit.
+- *Delete obsolete thumbnails* cleans up the cache: it removes only the obsolete thumbnails and keeps every one that is still in use. Run it after deleting or reorganizing photos.
 - Thumbnails are also created automatically the first time each picture is viewed, so this is only needed to prepare everything in advance or to clean up.
 
 ### Command line
@@ -356,6 +357,7 @@ From the gallery folder:
 ```bash
 php index.php thumbs:status     # counts of images, thumbnails, missing and obsolete files
 php index.php thumbs:missing    # create only the missing thumbnails
+php index.php thumbs:clean      # delete only obsolete thumbnails
 php index.php thumbs:all        # delete and recreate every thumbnail
 php index.php thumbs:delete     # delete all thumbnails
 ```

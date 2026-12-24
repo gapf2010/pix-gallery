@@ -26,7 +26,7 @@ const COVER_DEPTH  = 3;                         // how many folder levels deep t
 const COVER_BUDGET = 40;                        // max folders examined when looking for a cover image
 
 // Administration page: index.php?admin   (profiles and thumbnails; leave the password empty to disable it)
-// Thumbnails can also be managed from a terminal:  php index.php thumbs:status | thumbs:delete | thumbs:missing | thumbs:all
+// Thumbnails can also be managed from a terminal:  php index.php thumbs:status | thumbs:missing | thumbs:clean | thumbs:all | thumbs:delete
 const ADMIN_PASSWORD = '';
 const BATCH_SECONDS  = 5;                       // web page: seconds of work per request when building thumbnails
 
@@ -341,15 +341,18 @@ function create_thumb(string $base, string $rel): bool {
 
 /** Every image in every gallery folder (any depth), as relative paths. Each real folder is visited once. */
 function all_images(string $base): array {
-    $out = []; $seen = []; $stack = [''];
+    // Every folder is listed under each path the gallery can show it at (a symbolic link to another
+    // folder counts as its own gallery). A link back to one of its own parent folders is skipped,
+    // so the walk can't loop forever.
+    $out = []; $stack = [['', []]];
     while ($stack) {
-        $rel  = array_pop($stack);
+        [$rel, $parents] = array_pop($stack);
         $abs  = $rel === '' ? $base : "$base/$rel";
         $real = realpath($abs);
-        if ($real === false || isset($seen[$real])) continue;
-        $seen[$real] = true;
+        if ($real === false || isset($parents[$real])) continue;
+        $parents[$real] = true;
         if ($rel !== '') foreach (list_images($abs) as $f) $out[] = "$rel/$f";
-        foreach (array_reverse(list_dirs($abs)) as $d) $stack[] = $rel === '' ? $d : "$rel/$d";
+        foreach (array_reverse(list_dirs($abs)) as $d) $stack[] = [$rel === '' ? $d : "$rel/$d", $parents];
     }
     return $out;
 }
@@ -378,6 +381,20 @@ function thumb_stats(string $base): array {
 function delete_thumbs(string $base): int {
     $n = 0;
     foreach (cached_files($base) as $f) if (@unlink($f)) $n++;
+    return $n;
+}
+
+/**
+ * Deletes only obsolete thumbnails: those whose image was deleted, renamed, moved or changed
+ * (a changed image gets a new thumbnail, and the old one is left behind). Returns how many were deleted.
+ */
+function clean_thumbs(string $base): int {
+    $valid = [];
+    foreach (all_images($base) as $rel) $valid[thumb_cache_path($base, $rel)] = true;
+    $n = 0;
+    foreach (cached_files($base) as $f) {
+        if (!isset($valid[$f]) && @unlink($f)) $n++;
+    }
     return $n;
 }
 
@@ -427,11 +444,13 @@ if (PHP_SAPI === 'cli') {
     switch ($cmd) {
         case 'thumbs:status':  $printStats(); break;
         case 'thumbs:delete':  echo 'Deleted ', delete_thumbs($BASE), " thumbnail(s).\n"; break;
+        case 'thumbs:clean':   echo 'Deleted ', clean_thumbs($BASE), " obsolete thumbnail(s).\n"; break;
         case 'thumbs:missing': $build(); break;
         case 'thumbs:all':     echo 'Deleted ', delete_thumbs($BASE), " thumbnail(s).\n"; $build(); break;
         default:
             echo "Usage: php index.php <command>\n",
                  "  thumbs:status    show how many thumbnails exist and are missing\n",
+                 "  thumbs:clean     delete only obsolete thumbnails (of images that were deleted, moved or changed)\n",
                  "  thumbs:delete    delete all thumbnails\n",
                  "  thumbs:missing   create only the missing thumbnails\n",
                  "  thumbs:all       delete and recreate all thumbnails\n";
@@ -554,6 +573,7 @@ function admin_page(string $base): void {
         switch ($_POST['action'] ?? '') {
             case 'stats':  echo json_encode(thumb_stats($base)); break;
             case 'delete': echo json_encode(['deleted' => delete_thumbs($base)]); break;
+            case 'clean':  echo json_encode(['deleted' => clean_thumbs($base)]); break;
             case 'build':  echo json_encode(build_thumbs($base, (int) ($_POST['offset'] ?? 0), BATCH_SECONDS)); break;
             default:       http_response_code(400); echo '{"error":"Unknown action"}';
         }
@@ -604,13 +624,14 @@ function admin_page(string $base): void {
         </table>
         <div class="actions">
             <button data-mode="missing">Create missing thumbnails</button>
+            <button data-mode="clean">Delete obsolete thumbnails</button>
             <button data-mode="all">Recreate all thumbnails</button>
             <button data-mode="delete" class="danger">Delete all thumbnails</button>
         </div>
         <div id="progress" hidden><div class="bar"><span></span></div><p class="msg"></p></div>
         <ul id="failed"></ul>
         <p class="hint">“Obsolete files” are thumbnails of images that were changed, moved or deleted.
-           “Recreate all” and “Delete all” remove them.</p>
+           “Delete obsolete thumbnails” removes only those and keeps every thumbnail that is still in use.</p>
         <script>
         (function () {
             var token = ' . json_encode($_SESSION['token']) . ';
@@ -635,13 +656,18 @@ function admin_page(string $base): void {
                 buttons.forEach(function (b) { b.disabled = true; });
                 box.hidden = false; bar.style.width = "0"; failedList.innerHTML = "";
                 try {
-                    if (mode !== "missing") {
+                    if (mode === "clean") {
+                        msg.textContent = "Looking for obsolete thumbnails…";
+                        var c = await api("clean");
+                        msg.textContent = c.deleted ? "Deleted " + c.deleted + " obsolete thumbnail(s)." : "There were no obsolete thumbnails.";
+                        bar.style.width = "100%";
+                    } else if (mode !== "missing") {
                         msg.textContent = "Deleting…";
                         var d = await api("delete");
                         msg.textContent = "Deleted " + d.deleted + " thumbnail(s).";
                         bar.style.width = mode === "delete" ? "100%" : "0";
                     }
-                    if (mode !== "delete") {
+                    if (mode === "missing" || mode === "all") {
                         var off = 0, created = 0, failed = [], r;
                         do {
                             r = await api("build", { offset: off });
