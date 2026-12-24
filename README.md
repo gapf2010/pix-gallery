@@ -8,6 +8,7 @@ A photo gallery in a single PHP file. Copy `index.php` into a folder of pictures
 - **Nested galleries.** Subfolders can be nested to any depth. Each page shows breadcrumb navigation such as `Gallery › V › Viajes › 2024 › Playa`.
 - **Thumbnails in each image's real shape.** Thumbnails keep the image's aspect ratio and are laid out in justified rows. Thumbnails are generated automatically and cached, and photos that phones store rotated are shown the right way up.
 - **Full-size viewer.** Includes keyboard navigation: ← → to move, Esc to close, F to add or remove a favorite.
+- **Recent galleries.** A *Recent* button lists the most recently added or updated galleries, newest first. A gallery's date is its folder's date, the one `ls -l` shows. It changes when the folder is created and whenever pictures are added to it or removed from it, so adding pictures to an old gallery brings it back to the top.
 - **Profiles and favorites.** Each visitor picks a name, with no password, and can star whole galleries or single pictures. Each profile has its own ★ Favorites page.
 - **Administration page.** Lets you manage profiles and thumbnails (create missing, recreate all, delete all). Thumbnails can also be managed from the command line.
 - **Light and dark mode.** It follows the visitor's system setting and works on phones.
@@ -320,6 +321,7 @@ All settings are at the top of `index.php`:
 | `IMAGE_EXTS`     | jpg, jpeg, png, gif, webp, bmp | File extensions treated as images                           |
 | `COVER_DEPTH`    | `3`               | How many levels deep to look for a cover image for a folder card           |
 | `COVER_BUDGET`   | `40`              | Maximum folders examined when looking for a cover image                    |
+| `RECENT_COUNT`   | `24`              | How many galleries the *Recent* page shows                                 |
 | `BATCH_SECONDS`  | `5`               | Seconds of work per request when the admin page builds thumbnails          |
 | `THUMB_DIR`      | `'.thumbs'`       | Name of the thumbnail cache folder                                         |
 | `DATA_DIR`       | `'.gallery-data'` | Name of the folder for profiles and favorites                              |
@@ -401,6 +403,9 @@ The web server can't write to `.gallery-data`. Fix its owner (see your distribut
 
 **Some pictures never get a thumbnail.**
 The *Create missing* result lists them. Usually the file is damaged or isn't really an image. Very large images may also need more memory: the gallery asks for 512 MB, but some hosts limit `memory_limit` in `php.ini`.
+
+**A gallery I just copied isn't at the top of *Recent*.**
+Some copy methods keep the folder's original date: `rsync -a`, `cp -a` or `cp -p`, and extracting an archive. To mark the gallery as new, run `touch` on its folder, for example `touch "Viajes/2025/Cartagena"`.
 
 **A folder doesn't appear.**
 Folders whose names start with a dot are hidden. Also check that the web server can read the folder: `sudo -u www-data ls /path/to/folder`, using the user for your distribution.

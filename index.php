@@ -24,6 +24,7 @@ const IMAGE_EXTS   = ['jpg', 'jpeg', 'png', 'gif', 'webp', 'bmp'];
 const PAGE_TITLE   = 'Gallery';
 const COVER_DEPTH  = 3;                         // how many folder levels deep to look for a cover image
 const COVER_BUDGET = 40;                        // max folders examined when looking for a cover image
+const RECENT_COUNT = 24;                        // how many galleries the "Recent" page shows
 
 // Administration page: index.php?admin   (profiles and thumbnails; leave the password empty to disable it)
 // Thumbnails can also be managed from a terminal:  php index.php thumbs:status | thumbs:missing | thumbs:clean | thumbs:all | thumbs:delete
@@ -139,6 +140,46 @@ function find_cover(string $base, string $rel, int $depth = 0, ?int &$budget = n
         if ($found !== null || $budget <= 0) return $found;
     }
     return null;
+}
+
+/**
+ * The most recently added or updated galleries (folders at any depth that contain pictures),
+ * newest first, as [relative path => timestamp].
+ *
+ * The date is the folder's own date, the one "ls -l" shows: it is set when the folder is created
+ * and changes whenever pictures are added to it, removed from it or renamed in it.
+ * A folder reached both directly and through a symbolic link is listed once, under its direct path.
+ */
+function recent_galleries(string $base, int $limit): array {
+    $found = [];                                    // real path => [rel, time, reached through a link]
+    $stack = [['', [], false]];
+    while ($stack) {
+        [$rel, $parents, $viaLink] = array_pop($stack);
+        $abs  = $rel === '' ? $base : "$base/$rel";
+        $real = realpath($abs);
+        if ($real === false || isset($parents[$real])) continue;
+        $parents[$real] = true;
+        if ($rel !== '' && list_images($abs) && (!isset($found[$real]) || ($found[$real][2] && !$viaLink))) {
+            $found[$real] = [$rel, (int) @filemtime($abs), $viaLink];
+        }
+        foreach (array_reverse(list_dirs($abs)) as $d) {
+            $child = $rel === '' ? $d : "$rel/$d";
+            $stack[] = [$child, $parents, $viaLink || is_link("$abs/$d")];
+        }
+    }
+    $out = [];
+    foreach ($found as [$rel, $time]) $out[$rel] = $time;
+    uksort($out, fn($a, $b) => ($out[$b] <=> $out[$a]) ?: strnatcasecmp(fold($a), fold($b)));
+    return array_slice($out, 0, $limit, true);
+}
+
+/** "today", "yesterday", "5 days ago", or a date for anything older than a month. */
+function time_ago(int $t): string {
+    $days = (int) floor((strtotime('today') - strtotime(date('Y-m-d', $t))) / 86400);
+    if ($days <= 0) return 'today';
+    if ($days === 1) return 'yesterday';
+    if ($days < 31) return "$days days ago";
+    return date('j M Y', $t);
 }
 
 /** Width / height of an image as it is displayed (honours EXIF rotation). Falls back to 1. */
@@ -277,17 +318,22 @@ function star_button(string $type, string $path, bool $on, string $class = ''): 
 /**
  * Prints the card for one folder: cover thumbnail, name, and how many images / subfolders it holds.
  * $fav: null = no star button (no profile chosen), otherwise whether it is a favorite.
+ * $sub: replaces the "images · folders" line under the name (used on the "Recent" page).
  */
-function folder_card(string $self, string $base, string $rel, ?bool $fav = null): void {
+function folder_card(string $self, string $base, string $rel, ?bool $fav = null, ?string $sub = null): void {
     $abs   = "$base/$rel";
-    $nImg  = count(list_images($abs));
-    $nDir  = count(list_dirs($abs));
     $cover = find_cover($base, $rel);
     $r     = $cover ? image_ratio("$base/$cover") : 1.0;
     $info  = [];
-    if ($nImg) $info[] = plural($nImg, 'image');
-    if ($nDir) $info[] = plural($nDir, 'folder');
-    if (!$info) $info[] = 'Empty';
+    if ($sub !== null) {
+        $info[] = $sub;
+    } else {
+        $nImg = count(list_images($abs));
+        $nDir = count(list_dirs($abs));
+        if ($nImg) $info[] = plural($nImg, 'image');
+        if ($nDir) $info[] = plural($nDir, 'folder');
+        if (!$info) $info[] = 'Empty';
+    }
     $name  = basename($rel); ?>
     <div class="item" style="<?= card_style($r) ?>">
         <a class="card" href="<?= h(dir_url($self, $rel)) ?>">
@@ -954,11 +1000,13 @@ if ($me) {
 }
 $isFav = fn(?array $set, string $p): ?bool => $set === null ? null : isset($set[$p]);
 
-$showFavs = $me !== null && isset($_GET['favs']);
-$current  = !$showFavs && isset($_GET['dir']) ? safe_path((string) $_GET['dir'], $BASE) : null;
+$showFavs   = $me !== null && isset($_GET['favs']);
+$showRecent = !$showFavs && isset($_GET['recent']);
+$current    = !$showFavs && !$showRecent && isset($_GET['dir']) ? safe_path((string) $_GET['dir'], $BASE) : null;
+$recent     = $showRecent ? recent_galleries($BASE, RECENT_COUNT) : [];
 
 $letter = $_GET['letter'] ?? null;
-if ($showFavs || !in_array($letter, $LETTERS, true)) $letter = null;
+if ($showFavs || $showRecent || !in_array($letter, $LETTERS, true)) $letter = null;
 
 // Group the top-level folders by letter (needed for the index bar on the main pages).
 $groups = [];
@@ -967,8 +1015,11 @@ if ($current === null) {
 }
 $totalDirs = array_sum(array_map('count', $groups));
 
-$title = $showFavs ? 'Favorites · ' . $me['name']
-       : ($current !== null ? basename($current) : ($letter !== null ? PAGE_TITLE . ' · ' . $letter : PAGE_TITLE));
+if ($showFavs)             $title = 'Favorites · ' . $me['name'];
+elseif ($showRecent)       $title = 'Recent · ' . PAGE_TITLE;
+elseif ($current !== null) $title = basename($current);
+elseif ($letter !== null)  $title = PAGE_TITLE . ' · ' . $letter;
+else                       $title = PAGE_TITLE;
 $hasPhotos = false;   // set below; the full-size viewer is only added to pages with pictures
 
 /** Profile name at the top right, linking to the "Who's browsing?" page. */
@@ -1026,9 +1077,11 @@ $profileChip = function () use ($me, $profiles, $profileUrl): string {
     .letters a:hover, .letters a:focus-visible { border-color: var(--accent); outline: none; }
     .letters a.active { background: var(--accent); border-color: var(--accent); color: var(--card); }
     .letters span { color: var(--muted); opacity: .45; }
-    .letters .favs { color: var(--text); margin-right: 8px; padding-inline: 12px; }
+    .letters .favs, .letters .recent { color: var(--text); padding-inline: 12px; }
+    .letters .recent { margin-right: 8px; }
     .letters .favs b { color: var(--gold); }
-    .letters .favs.active b { color: inherit; }
+    .letters .recent b { color: var(--accent); }
+    .letters .active b { color: inherit; }
 
     /* justified rows: every card in a row has the same height, widths follow each image's ratio */
     .grid { display: flex; flex-wrap: wrap; gap: 12px; }
@@ -1086,6 +1139,9 @@ $profileChip = function () use ($me, $profiles, $profileUrl): string {
             <?php if ($showFavs): ?>
                 <h1>★ Favorites</h1>
                 <div class="count"><?= h($me['name']) ?> · <?= plural(count($favG), 'gallery') ?> · <?= plural(count($favP), 'picture') ?></div>
+            <?php elseif ($showRecent): ?>
+                <h1>Recent</h1>
+                <div class="count">The most recently added or updated galleries, newest first</div>
             <?php else: ?>
                 <h1><a href="<?= $self ?>"><?= h(PAGE_TITLE) ?></a></h1>
                 <div class="count">
@@ -1103,6 +1159,10 @@ $profileChip = function () use ($me, $profiles, $profileUrl): string {
     <?php if ($me): $nf = count($favG) + count($favP); ?>
         <a class="favs<?= $showFavs ? ' active' : '' ?>" href="<?= $self ?>?favs"<?= $showFavs ? ' aria-current="page"' : '' ?>
            title="Your favorite galleries and pictures"><b>★</b> Favorites<?= $nf ? " ($nf)" : '' ?></a>
+    <?php endif; ?>
+    <?php if ($totalDirs): ?>
+        <a class="recent<?= $showRecent ? ' active' : '' ?>" href="<?= $self ?>?recent"<?= $showRecent ? ' aria-current="page"' : '' ?>
+           title="Recently added or updated galleries"><b>●</b> Recent</a>
     <?php endif; ?>
     <?php foreach ($LETTERS as $L):
         $n = count($groups[$L] ?? []);
@@ -1138,8 +1198,20 @@ $profileChip = function () use ($me, $profiles, $profileUrl): string {
         <?php endif; ?>
     <?php elseif ($totalDirs === 0): ?>
         <p class="none">There are no subdirectories here.</p>
+    <?php elseif ($showRecent): ?>
+        <?php if (!$recent): ?>
+            <p class="none">There are no galleries with pictures yet.</p>
+        <?php else: ?>
+            <div class="grid">
+            <?php foreach ($recent as $g => $t):
+                $g = (string) $g;
+                $where = strpos($g, '/') !== false ? ' · ' . str_replace('/', ' › ', dirname($g)) : '';
+                folder_card($self, $BASE, $g, $isFav($favG, $g), ucfirst(time_ago($t)) . $where);
+            endforeach; ?>
+            </div>
+        <?php endif; ?>
     <?php elseif ($letter === null): ?>
-        <p class="none">Choose a letter to see its galleries<?= $me ? ', or ★ Favorites to see yours' : '' ?>.</p>
+        <p class="none">Choose a letter to see its galleries, <?= $me ? '★ Favorites to see yours, ' : '' ?>or Recent to see the newest.</p>
     <?php elseif (empty($groups[$letter])): ?>
         <p class="none">There are no folders under “<?= h($letter) ?>”.</p>
     <?php else: ?>
