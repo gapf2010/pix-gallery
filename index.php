@@ -1008,11 +1008,9 @@ $recent     = $showRecent ? recent_galleries($BASE, RECENT_COUNT) : [];
 $letter = $_GET['letter'] ?? null;
 if ($showFavs || $showRecent || !in_array($letter, $LETTERS, true)) $letter = null;
 
-// Group the top-level folders by letter (needed for the index bar on the main pages).
+// Group the top-level folders by letter (needed for the quick-links bar shown on every page).
 $groups = [];
-if ($current === null) {
-    foreach (list_dirs($BASE) as $d) $groups[letter_of($d)][] = $d;
-}
+foreach (list_dirs($BASE) as $d) $groups[letter_of($d)][] = $d;
 $totalDirs = array_sum(array_map('count', $groups));
 
 if ($showFavs)             $title = 'Favorites · ' . $me['name'];
@@ -1027,6 +1025,31 @@ $profileChip = function () use ($me, $profiles, $profileUrl): string {
     if (!$profiles) return '';
     return '<a class="who-chip" href="' . $profileUrl . '" title="Change profile">'
          . ($me ? '<span class="dot"></span>' . h($me['name']) : 'Choose profile') . ' <span aria-hidden="true">▾</span></a>';
+};
+
+/**
+ * Quick-links bar (★ Favorites, Recent, 0-9, A-Z, #). It stays at the top of the screen while
+ * scrolling; on phones it is a single row that scrolls sideways. $active: the letter to highlight.
+ */
+$letterBar = function (?string $active) use ($me, $favG, $favP, $showFavs, $showRecent, $totalDirs, $LETTERS, $groups, $self): string {
+    $html = '<div id="bar-top" aria-hidden="true"></div><nav class="letters" aria-label="Quick links">';
+    if ($me) {
+        $nf = count($favG) + count($favP);
+        $html .= '<a class="favs' . ($showFavs ? ' active" aria-current="page' : '') . '" href="' . $self . '?favs"'
+               . ' title="Your favorite galleries and pictures"><b>★</b> Favorites' . ($nf ? " ($nf)" : '') . '</a>';
+    }
+    if ($totalDirs) {
+        $html .= '<a class="recent' . ($showRecent ? ' active" aria-current="page' : '') . '" href="' . $self . '?recent"'
+               . ' title="Recently added or updated galleries"><b>●</b> Recent</a>';
+    }
+    foreach ($LETTERS as $L) {
+        $n = count($groups[$L] ?? []);
+        $html .= $n === 0
+            ? '<span title="No folders">' . h($L) . '</span>'
+            : '<a href="' . h(letter_url($self, $L)) . '"' . ($L === $active ? ' class="active" aria-current="page"' : '')
+              . ' title="' . plural($n, 'folder') . '">' . h($L) . '</a>';
+    }
+    return $html . '</nav>';
 };
 
 ?><!doctype html>
@@ -1057,7 +1080,7 @@ $profileChip = function () use ($me, $profiles, $profileUrl): string {
     .crumbs a { color: var(--accent); text-decoration: none; }
     .crumbs a:hover { text-decoration: underline; }
     .count { color: var(--muted); font-size: .9rem; margin-top: 4px; }
-    main { padding: 16px 24px 40px; }
+    main { padding: 8px 24px 40px; }
     section + section { margin-top: 28px; }
     .none { color: var(--muted); }
 
@@ -1069,7 +1092,19 @@ $profileChip = function () use ($me, $profiles, $profileUrl): string {
     .who-chip .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); flex: none; }
 
     /* letter index */
-    .letters { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 24px 0; }
+    /* the bar sticks to the top of the screen; a shadow appears once the page scrolls under it */
+    .letters { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 24px;
+               position: sticky; top: 0; z-index: 5; background: var(--bg); transition: box-shadow .15s; }
+    .letters.stuck { box-shadow: 0 1px 0 var(--line), 0 6px 14px rgba(0,0,0,.12); }
+    .letters > * { flex: none; }
+    @media (max-width: 600px) {
+        /* phones: one row that scrolls sideways, so it doesn't cover half the screen */
+        .letters { flex-wrap: nowrap; overflow-x: auto; padding: 8px 16px; scrollbar-width: none;
+                   -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent);
+                           mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent); }
+        .letters::-webkit-scrollbar { display: none; }
+        .letters.at-end { -webkit-mask-image: none; mask-image: none; }
+    }
     .letters a, .letters span {
         min-width: 2.4em; padding: 6px 8px; text-align: center; border-radius: 6px;
         border: 1px solid var(--line); background: var(--card); font-weight: 600; text-decoration: none; }
@@ -1155,25 +1190,7 @@ $profileChip = function () use ($me, $profiles, $profileUrl): string {
         <?= $profileChip() ?>
     </header>
 
-    <nav class="letters" aria-label="Folders by first letter">
-    <?php if ($me): $nf = count($favG) + count($favP); ?>
-        <a class="favs<?= $showFavs ? ' active' : '' ?>" href="<?= $self ?>?favs"<?= $showFavs ? ' aria-current="page"' : '' ?>
-           title="Your favorite galleries and pictures"><b>★</b> Favorites<?= $nf ? " ($nf)" : '' ?></a>
-    <?php endif; ?>
-    <?php if ($totalDirs): ?>
-        <a class="recent<?= $showRecent ? ' active' : '' ?>" href="<?= $self ?>?recent"<?= $showRecent ? ' aria-current="page"' : '' ?>
-           title="Recently added or updated galleries"><b>●</b> Recent</a>
-    <?php endif; ?>
-    <?php foreach ($LETTERS as $L):
-        $n = count($groups[$L] ?? []);
-        if ($n === 0): ?>
-            <span title="No folders"><?= h($L) ?></span>
-        <?php else: ?>
-            <a href="<?= h(letter_url($self, $L)) ?>"<?= $L === $letter ? ' class="active" aria-current="page"' : '' ?>
-               title="<?= plural($n, 'folder') ?>"><?= h($L) ?></a>
-        <?php endif;
-    endforeach; ?>
-    </nav>
+    <?= $letterBar($letter) ?>
 
     <main>
     <?php if ($showFavs): ?>
@@ -1247,6 +1264,7 @@ $profileChip = function () use ($me, $profiles, $profileUrl): string {
         </div>
         <?= $profileChip() ?>
     </header>
+    <?= $letterBar($top) ?>
     <main>
     <?php if (!$imgs && !$subs): ?>
         <p class="none">This folder has no images.</p>
@@ -1365,6 +1383,24 @@ $profileChip = function () use ($me, $profiles, $profileUrl): string {
     })();
     </script>
 <?php endif; ?>
+
+<script>
+(function () {
+    var bar = document.querySelector('.letters'), top = document.getElementById('bar-top');
+    if (!bar) return;
+    // Shadow under the bar once the page scrolls beneath it.
+    if (top && 'IntersectionObserver' in window) {
+        new IntersectionObserver(function (e) { bar.classList.toggle('stuck', !e[0].isIntersecting); }).observe(top);
+    }
+    // Phones: show the highlighted link, and drop the fade on the right edge once the end is reached.
+    function edge() { bar.classList.toggle('at-end', bar.scrollLeft + bar.clientWidth >= bar.scrollWidth - 2); }
+    var on = bar.querySelector('.active');
+    if (on && bar.scrollWidth > bar.clientWidth) bar.scrollLeft = on.offsetLeft - (bar.clientWidth - on.offsetWidth) / 2;
+    bar.addEventListener('scroll', edge, { passive: true });
+    window.addEventListener('resize', edge);
+    edge();
+})();
+</script>
 
 </body>
 </html>

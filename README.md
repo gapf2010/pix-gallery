@@ -4,7 +4,7 @@ A photo gallery in a single PHP file. Copy `index.php` into a folder of pictures
 
 ## Features
 
-- **Alphabetical index.** The main page shows buttons for 0-9, A–Z and #, and each button lists the galleries whose names start with it. Case and accents are ignored, so "Árboles" is listed under A.
+- **Alphabetical index.** A bar of buttons for 0-9, A–Z and # lists the galleries whose names start with each letter. Case and accents are ignored, so "Árboles" is listed under A. The bar, with ★ Favorites and Recent, appears on every page and stays at the top of the screen while you scroll. On phones it's a single row you swipe sideways.
 - **Nested galleries.** Subfolders can be nested to any depth. Each page shows breadcrumb navigation such as `Gallery › V › Viajes › 2024 › Playa`.
 - **Thumbnails in each image's real shape.** Thumbnails keep the image's aspect ratio and are laid out in justified rows. Thumbnails are generated automatically and cached, and photos that phones store rotated are shown the right way up.
 - **Full-size viewer.** Includes keyboard navigation: ← → to move, Esc to close, F to add or remove a favorite.
